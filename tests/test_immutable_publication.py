@@ -2060,6 +2060,44 @@ class TestBuildImmutableRepository(unittest.TestCase):
             self.assertTrue((site / "addons.xml").is_file())
             self.assertTrue((site / "index.html").is_file())
 
+    def test_twitch_publication_enforces_runtime_files_for_the_exact_version(self):
+        v4_entries = {name: b"# entry point" for name in ("default.py", "service.py", "tv.py")}
+        cases = [
+            ("4.0.0", v4_entries, None),
+            ("3.1.11", {}, None),
+            ("3.1.11", {"default.py": b"# entry point"}, "Undeclared runtime member 'default.py'"),
+            ("4.0.0", {**v4_entries, "extra.py": b"# undeclared"}, "Undeclared runtime member 'extra.py'"),
+        ]
+        cases.extend(
+            ("4.0.0", {name: body for name, body in v4_entries.items() if name != missing},
+             f"Runtime allowlist file {missing!r} not found")
+            for missing in v4_entries
+        )
+        self._target_addon_config = builder._source_config(FIXTURE_SOURCE_REPO)
+        for version, members, error in cases:
+            with self.subTest(version=version, error=error), tempfile.TemporaryDirectory() as tmpdir:
+                root = _make_repo_root(tmpdir)
+                addon_zip = _make_addon_zip(root / "addon.zip", FIXTURE_ADDON_ID, version, members)
+                asset = f"{FIXTURE_ADDON_ID}-{version}.zip"
+                publication_id = f"{FIXTURE_ADDON_ID}@{version}"
+                evidence = _valid_evidence(
+                    addon_version=version, asset_name=asset, publication_id=publication_id,
+                    artifact_sha256=_zip_sha256(addon_zip),
+                )
+                api_get, download = _make_mock_api_responses(
+                    _make_evidence_archive(evidence, root / "evidence.zip"),
+                    _make_package_archive(addon_zip, root / "package.zip", asset),
+                )
+                dispatch = _valid_dispatch(publication_id=publication_id)
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, re.escape(error)):
+                        self._build_with_mock(root, dispatch, api_get, download)
+                    self.assertFalse((root / "_site").exists())
+                else:
+                    self._build_with_mock(root, dispatch, api_get, download)
+                    published = root / "_site" / FIXTURE_ADDON_ID / asset
+                    self.assertEqual(published.read_bytes(), addon_zip.read_bytes())
+
     def test_unrelated_public_zip_bytes_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = _make_repo_root(tmpdir)
