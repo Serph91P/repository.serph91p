@@ -181,6 +181,14 @@ def _source_config(source_repo):
     return matches[0]
 
 
+def _runtime_entries_for_archive(config, version):
+    # Carry-forward must use the archived version's policy, not the latest layout.
+    entries = config["runtime_entries"]
+    if config["addon_id"] == "plugin.video.twitch" and version == "4.0.0":
+        return entries + ("default.py", "service.py", "tv.py")
+    return entries
+
+
 def _parse_kodi_version(version_string):
     """Parse the accepted Kodi version grammar into a total-order key."""
     if not isinstance(version_string, str) or not KODI_VERSION_RE.fullmatch(
@@ -1620,8 +1628,9 @@ def _preserve_public_entries(repo_root, current_versions, excluded, staging_repo
         directory.mkdir(parents=True)
         package = directory / filename
         download_current_package(addon_id, version, package)
-        validate_archive_topology(package, addon_id, version,
-                                  configs.get(addon_id, {}).get('runtime_entries'))
+        config = configs.get(addon_id)
+        runtime_entries = _runtime_entries_for_archive(config, version) if config is not None else None
+        validate_archive_topology(package, addon_id, version, runtime_entries)
         published.append(publish_validated_addon(package, filename, staging_repo))
     return published
 
@@ -1784,7 +1793,7 @@ def build_immutable_repository(dispatch_payload, repo_root=None, target_commit=N
         verify_package_sha256(addon_zip_path, evidence["artifact_sha256"])
         validate_archive_topology(
             addon_zip_path, addon_id, addon_version,
-            source_config["runtime_entries"],
+            _runtime_entries_for_archive(source_config, addon_version),
         )
 
         current_versions = _current_manifest_versions(repo_root)
@@ -1818,7 +1827,7 @@ def build_immutable_repository(dispatch_payload, repo_root=None, target_commit=N
                     zip_path,
                     other_addon_id,
                     version,
-                    config["runtime_entries"],
+                    _runtime_entries_for_archive(config, version),
                 )
                 published.append(
                     publish_validated_addon(zip_path, filename, staging_repo)
